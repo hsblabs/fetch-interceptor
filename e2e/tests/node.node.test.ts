@@ -174,23 +174,16 @@ describe("real network behavior in Node", () => {
 	});
 
 	it("keeps remaining fetch interceptors active and snapshots in-flight requests", async () => {
-		const interceptedByA: InterceptSnapshot[] = [];
-		const interceptedByB: InterceptSnapshot[] = [];
-		const pending: Array<Promise<void>> = [];
+		const pendingA: Array<Promise<InterceptSnapshot>> = [];
+		const pendingB: Array<Promise<InterceptSnapshot>> = [];
 		const interceptorA = createFetchInterceptor({
 			onIntercept: (request, response) => {
-				const task = serializeIntercept(request, response).then((event) => {
-					interceptedByA.push(event);
-				});
-				pending.push(task);
+				pendingA.push(serializeIntercept(request, response));
 			},
 		});
 		const interceptorB = createFetchInterceptor({
 			onIntercept: (request, response) => {
-				const task = serializeIntercept(request, response).then((event) => {
-					interceptedByB.push(event);
-				});
-				pending.push(task);
+				pendingB.push(serializeIntercept(request, response));
 			},
 		});
 
@@ -232,7 +225,8 @@ describe("real network behavior in Node", () => {
 			interceptorB.stop();
 		}
 
-		await Promise.all(pending);
+		const interceptedByA = await Promise.all(pendingA);
+		const interceptedByB = await Promise.all(pendingB);
 
 		expect(interceptedByA).toHaveLength(1);
 		expect(interceptedByA[0]?.request.body).toEqual({ source: "node-both" });

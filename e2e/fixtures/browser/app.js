@@ -45,21 +45,14 @@ function createMatcher(useMatcher) {
 }
 
 function createEventRecorder() {
-	const events = [];
 	const pending = [];
 
 	return {
-		events,
 		onIntercept(request, response) {
-			const task = serializeIntercept(request, response).then((event) => {
-				events.push(event);
-			});
-			pending.push(task);
+			pending.push(serializeIntercept(request, response));
 		},
-		async flush() {
-			await Promise.all(pending);
-			return events;
-		},
+		// In the order of interception, not in the order the bodies were read.
+		flush: () => Promise.all(pending),
 	};
 }
 

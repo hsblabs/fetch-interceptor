@@ -67,14 +67,28 @@ function settle(
 function handleTerminalEvent(event: Event): void {
 	const xhr = event.currentTarget as XMLHttpRequest;
 	const exchange = exchanges.get(xhr);
-	let observation: Observation | undefined;
 
-	if (exchange && xhr.readyState < 4) {
-		// An earlier listener reopened the XHR: this event is not about it.
-		observation = exchange.superseded;
-		exchange.superseded = undefined;
-	} else {
-		observation = takeObservation(xhr);
+	if (!exchange) {
+		return;
+	}
+
+	// An earlier listener may have reopened the XHR, and the new request may even
+	// have finished: then this event is about the exchange before it.
+	const isLate = xhr.readyState < 4 || !exchange.observation;
+
+	// Only a request without a status is superseded, so this is a repeated event
+	// that Chromium fires for the newer request.
+	if (isLate && event.type === "load" && xhr.status !== 0) {
+		return;
+	}
+
+	const observation = isLate ? exchange.superseded : exchange.observation;
+	exchange[isLate ? "superseded" : "observation"] = undefined;
+
+	const isIdle = !exchange.observation && !exchange.superseded;
+	const canStillSend = xhr.readyState === 1;
+
+	if (isIdle && !canStillSend) {
 		exchanges.delete(xhr);
 		for (const type of terminalEvents) {
 			xhr.removeEventListener(type, handleTerminalEvent);
