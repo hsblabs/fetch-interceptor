@@ -6,6 +6,7 @@
 	"types": "./dist/index.d.ts",
 	"scripts": {
 		"dev": "tsdown --watch",
+		"demo": "pnpm build && pnpm --filter @hsblabs/fetch-interceptor-e2e serve",
 		"build": "tsdown",
 		"check": "pnpm lint && pnpm test:types && pnpm test && pnpm build",
 		"changeset": "changeset",

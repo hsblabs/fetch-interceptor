@@ -297,4 +297,74 @@ describe("real network behavior in Node", () => {
 		expect(interceptedErrors[0]?.error.reason).toBe("error");
 		expect(interceptedErrors[0]?.error.cause).toBeTruthy();
 	});
+
+	it("pairs every request with its own response under concurrent load", async () => {
+		const total = 2_000;
+		const pending: Array<Promise<string | null>> = [];
+		let failures = 0;
+		const interceptor = createFetchInterceptor({
+			onIntercept: (request, response) => {
+				pending.push(
+					Promise.all([request.json(), response.json()]).then(
+						([sent, received]) =>
+							sent.id === received.body.id ? sent.id : null,
+					),
+				);
+			},
+			onError: () => {
+				failures++;
+			},
+		});
+
+		interceptor.start();
+
+		try {
+			const results = await Promise.allSettled(
+				Array.from({ length: total }, async (_, id) => {
+					const isFailure = id % 10 === 0;
+					const response = await fetch(
+						`${fixtureServer.origin}/api/${isFailure ? "disconnect" : "load"}`,
+						{ body: JSON.stringify({ id }), method: "POST" },
+					);
+					expect((await response.json()).body).toEqual({ id });
+				}),
+			);
+
+			expect(
+				results.filter(({ status }) => status === "rejected"),
+			).toHaveLength(total / 10);
+		} finally {
+			interceptor.stop();
+		}
+
+		const ids = await Promise.all(pending);
+		expect(failures).toBe(total / 10);
+		expect(new Set(ids).size).toBe(total - total / 10);
+		expect(ids).not.toContain(null);
+	}, 30_000);
+
+	it("uploads a real stream body unchanged while observing it", async () => {
+		const payload = JSON.stringify({ data: "x".repeat(1_000_000) });
+		let observed: Promise<string> | undefined;
+		const interceptor = createFetchInterceptor({
+			onIntercept: (request) => {
+				observed = request.text();
+			},
+		});
+
+		interceptor.start();
+
+		try {
+			const response = await fetch(`${fixtureServer.origin}/api/upload`, {
+				body: new Blob([payload]).stream(),
+				duplex: "half",
+				method: "POST",
+			} as RequestInit);
+			expect((await response.json()).body).toEqual(JSON.parse(payload));
+		} finally {
+			interceptor.stop();
+		}
+
+		expect(await observed).toBe(payload);
+	});
 });

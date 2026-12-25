@@ -1,91 +1,77 @@
-import { throwCollectedErrors } from "./error-aggregation";
-import { interceptFetch } from "./fetch";
-import type { ResolvedInterceptorOptions } from "./internal-types";
-import { interceptXhr } from "./xhr";
+import { patchFetch } from "./fetch";
+import {
+	type BeginObservation,
+	beginObservation,
+	type Observer,
+} from "./observation";
+import { createXhrPatches } from "./xhr";
 
-const activeInterceptors = new Map<symbol, ResolvedInterceptorOptions>();
+// Replaced rather than mutated, so a request in progress keeps its own list.
+let observers: readonly Observer[] = [];
 
-let restoreFetch: (() => void) | null = null;
-let restoreXhr: (() => void) | null = null;
+// Patches currently in place. A failed restoration stays here to be retried.
+const restorers = new Map<string, () => void>();
 
-function getActiveInterceptors(): ResolvedInterceptorOptions[] {
-	return Array.from(activeInterceptors.values());
+const begin: BeginObservation = (createRequest) =>
+	beginObservation(observers, createRequest);
+
+function throwErrors(message: string, errors: readonly unknown[]): void {
+	if (errors.length > 0) {
+		throw errors.length === 1 ? errors[0] : new AggregateError(errors, message);
+	}
 }
 
-export function registerInterceptor(
-	interceptorId: symbol,
-	options: ResolvedInterceptorOptions,
-): void {
-	if (activeInterceptors.has(interceptorId)) {
-		return;
+function restore(names: Iterable<string>): unknown[] {
+	const errors: unknown[] = [];
+
+	for (const name of names) {
+		try {
+			restorers.get(name)?.();
+			restorers.delete(name);
+		} catch (error) {
+			errors.push(error);
+		}
 	}
 
-	if (activeInterceptors.size > 0) {
-		activeInterceptors.set(interceptorId, options);
-		return;
-	}
+	return errors;
+}
 
-	let nextRestoreFetch: (() => void) | null = null;
+function installMissingPatches(): void {
+	const patches = {
+		fetch: () => patchFetch(begin),
+		...(typeof XMLHttpRequest === "undefined" ? {} : createXhrPatches(begin)),
+	};
+	const installed: string[] = [];
 
 	try {
-		nextRestoreFetch = interceptFetch(getActiveInterceptors);
-		const nextRestoreXhr = interceptXhr(getActiveInterceptors);
-
-		activeInterceptors.set(interceptorId, options);
-		restoreFetch = nextRestoreFetch;
-		restoreXhr = nextRestoreXhr;
-	} catch (error) {
-		const rollbackErrors: unknown[] = [error];
-
-		if (nextRestoreFetch) {
-			try {
-				nextRestoreFetch();
-			} catch (rollbackError) {
-				rollbackErrors.push(rollbackError);
+		for (const [name, install] of Object.entries(patches)) {
+			if (!restorers.has(name)) {
+				restorers.set(name, install());
+				installed.push(name);
 			}
 		}
-
-		throwCollectedErrors(
+	} catch (error) {
+		throwErrors(
 			"Failed to install interception and restore the original globals.",
-			rollbackErrors,
+			[error, ...restore(installed)],
 		);
 	}
 }
 
-export function unregisterInterceptor(interceptorId: symbol): void {
-	if (!activeInterceptors.has(interceptorId)) {
-		return;
+export function addObserver(observer: Observer): void {
+	installMissingPatches();
+	observers = [...observers, observer];
+}
+
+export function removeObserver(observer: Observer): void {
+	const remaining = observers.filter((other) => other !== observer);
+
+	if (remaining.length === 0) {
+		throwErrors(
+			"Failed to restore one or more original globals.",
+			restore([...restorers.keys()]),
+		);
 	}
 
-	if (activeInterceptors.size > 1) {
-		activeInterceptors.delete(interceptorId);
-		return;
-	}
-
-	const restorationErrors: unknown[] = [];
-
-	if (restoreFetch) {
-		try {
-			restoreFetch();
-			restoreFetch = null;
-		} catch (error) {
-			restorationErrors.push(error);
-		}
-	}
-
-	if (restoreXhr) {
-		try {
-			restoreXhr();
-			restoreXhr = null;
-		} catch (error) {
-			restorationErrors.push(error);
-		}
-	}
-
-	throwCollectedErrors(
-		"Failed to restore one or more original globals.",
-		restorationErrors,
-	);
-
-	activeInterceptors.delete(interceptorId);
+	observers = remaining;
 }

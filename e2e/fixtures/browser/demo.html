@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>fetch-interceptor</title>
+		<style>
+			:root {
+				color-scheme: light dark;
+				--paper: light-dark(#fbfbfa, #111212);
+				--ink: light-dark(#1a1c1b, #ecedec);
+				--quiet: light-dark(#6a6e6c, #969b98);
+				--line: light-dark(#d9dcda, #343837);
+				--raised: light-dark(#fff, #1e2020);
+				--signal: light-dark(#0b7a5c, #3ecf9f);
+				--broken: light-dark(#c5381f, #ff7a5f);
+				--spine: 22px;
+				--out: cubic-bezier(0.2, 0.8, 0.2, 1);
+			}
+
+			*,
+			::before,
+			::after {
+				box-sizing: border-box;
+			}
+
+			body {
+				margin: 0;
+				background: var(--paper);
+				color: var(--ink);
+				font: 400 15px/1.5 system-ui, sans-serif;
+				-webkit-font-smoothing: antialiased;
+			}
+
+			main {
+				width: min(100% - 40px, 680px);
+				margin-inline: auto;
+				padding-block: clamp(40px, 16vh, 160px) 80px;
+			}
+
+			:focus-visible {
+				outline: 2px solid var(--signal);
+				outline-offset: 3px;
+			}
+
+			.send {
+				display: flex;
+				gap: 8px;
+			}
+
+			.send button {
+				min-width: 92px;
+				height: 44px;
+				padding-inline: 20px;
+				border: 0;
+				border-radius: 22px;
+				background: var(--ink);
+				color: var(--paper);
+				font: 550 15px/1 system-ui, sans-serif;
+				cursor: pointer;
+				touch-action: manipulation;
+				transition: transform 0.35s var(--out);
+			}
+
+			.send button:active {
+				transform: scale(0.94);
+				transition-duration: 0.05s;
+			}
+
+			/* The wire. Its length is the latency. */
+			.wire {
+				position: relative;
+				height: 44px;
+				margin-top: 36px;
+			}
+
+			.wire::before {
+				position: absolute;
+				top: 21px;
+				left: var(--spine);
+				width: calc((100% - var(--spine) - 22px) * var(--reach));
+				height: 2px;
+				border-radius: 1px;
+				background: var(--line);
+				content: "";
+			}
+
+			.wire input {
+				position: absolute;
+				inset: 0 0 0 auto;
+				width: calc(100% - var(--spine) + 22px);
+				margin: 0;
+				appearance: none;
+				background: none;
+				outline: none;
+				pointer-events: none;
+				touch-action: pan-y;
+			}
+
+			.wire input::-webkit-slider-thumb {
+				width: 44px;
+				height: 44px;
+				border: 13px solid transparent;
+				border-radius: 50%;
+				appearance: none;
+				background: var(--ink) padding-box;
+				cursor: grab;
+				pointer-events: auto;
+				transition: border-width 0.25s var(--out);
+			}
+
+			.wire input::-moz-range-thumb {
+				box-sizing: border-box;
+				width: 44px;
+				height: 44px;
+				border: 13px solid transparent;
+				border-radius: 50%;
+				background: var(--ink) padding-box;
+				cursor: grab;
+				pointer-events: auto;
+			}
+
+			.wire input:hover::-webkit-slider-thumb {
+				border-width: 11px;
+			}
+
+			.wire input:active::-webkit-slider-thumb {
+				border-width: 9px;
+				cursor: grabbing;
+			}
+
+			.wire input:focus-visible::-webkit-slider-thumb {
+				outline: 2px solid var(--signal);
+				outline-offset: -8px;
+			}
+
+			.wire input:focus-visible::-moz-range-thumb {
+				outline: 2px solid var(--signal);
+				outline-offset: -8px;
+			}
+
+			.wire output {
+				position: absolute;
+				bottom: 100%;
+				left: calc(
+					var(--spine) + (100% - var(--spine) - 22px) * var(--reach)
+				);
+				color: var(--quiet);
+				font-size: 13px;
+				font-variant-numeric: tabular-nums;
+				opacity: 0;
+				translate: -50% 6px;
+				transition:
+					opacity 0.2s,
+					translate 0.3s var(--out);
+			}
+
+			.wire input:is(:hover, :active, :focus-visible) + output {
+				opacity: 1;
+				translate: -50% 0;
+			}
+
+			/* A request in flight. Pressing it aborts it. */
+			.packet {
+				position: absolute;
+				z-index: 1;
+				top: 0;
+				left: calc(var(--spine) - 22px);
+				width: 44px;
+				height: 44px;
+				padding: 0;
+				border: 0;
+				border-radius: 50%;
+				background: none;
+				color: var(--quiet);
+				cursor: pointer;
+				touch-action: manipulation;
+			}
+
+			.packet::before {
+				position: absolute;
+				inset: 16px;
+				border-radius: 50%;
+				background: currentColor;
+				content: "";
+				transition: inset 0.2s var(--out);
+			}
+
+			.packet:is(:hover, :focus-visible)::before {
+				inset: 12px;
+			}
+
+			.packet.observed {
+				color: var(--signal);
+			}
+
+			.packet.broken {
+				color: var(--broken);
+			}
+
+			/* The tap. Closing it connects the wire to the log. */
+			.tap {
+				position: relative;
+				display: block;
+				width: 44px;
+				height: 92px;
+				margin: -22px 0 0 calc(var(--spine) - 22px);
+				cursor: pointer;
+				touch-action: manipulation;
+				-webkit-tap-highlight-color: transparent;
+			}
+
+			.tap::before {
+				position: absolute;
+				inset: 0 21px;
+				background: var(--line);
+				content: "";
+			}
+
+			.tap input {
+				position: absolute;
+				top: 24px;
+				left: 9px;
+				width: 26px;
+				height: 46px;
+				margin: 0;
+				border-radius: 13px;
+				appearance: none;
+				background: var(--line);
+				cursor: pointer;
+				transition: background 0.25s;
+			}
+
+			.tap input::before {
+				position: absolute;
+				top: 2px;
+				left: 2px;
+				width: 22px;
+				height: 22px;
+				border-radius: 11px;
+				background: var(--raised);
+				box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
+				content: "";
+				transition:
+					translate 0.35s var(--out),
+					height 0.2s var(--out);
+			}
+
+			.tap input:checked {
+				background: var(--signal);
+			}
+
+			.tap input:checked::before {
+				translate: 0 20px;
+			}
+
+			.tap input:active::before {
+				height: 26px;
+			}
+
+			.tap input:checked:active::before {
+				translate: 0 16px;
+			}
+
+			ol {
+				margin: 0;
+				padding: 0;
+				list-style: none;
+			}
+
+			li {
+				position: relative;
+				padding-left: calc(var(--spine) * 2);
+				color: var(--signal);
+			}
+
+			li.broken {
+				color: var(--broken);
+			}
+
+			li::before {
+				position: absolute;
+				top: 0;
+				bottom: 0;
+				left: calc(var(--spine) - 1px);
+				width: 2px;
+				background: var(--line);
+				content: "";
+			}
+
+			li:last-child::before {
+				bottom: auto;
+				height: 22px;
+			}
+
+			li::after {
+				position: absolute;
+				top: 17px;
+				left: calc(var(--spine) - 5px);
+				width: 10px;
+				height: 10px;
+				border-radius: 50%;
+				background: currentColor;
+				content: "";
+			}
+
+			li.broken::after {
+				border: 2px solid currentColor;
+				background: var(--paper);
+			}
+
+			summary {
+				display: grid;
+				grid-template-columns: 48px 52px 1fr 64px;
+				align-items: center;
+				min-height: 44px;
+				border-radius: 8px;
+				color: var(--ink);
+				font-variant-numeric: tabular-nums;
+				list-style: none;
+				cursor: pointer;
+			}
+
+			summary::-webkit-details-marker {
+				display: none;
+			}
+
+			summary span:last-child {
+				color: var(--quiet);
+				text-align: right;
+			}
+
+			.outcome {
+				color: var(--quiet);
+			}
+
+			/* The duration as a share of the full wire. */
+			.time {
+				width: calc(100% * var(--reach));
+				min-width: 4px;
+				height: 2px;
+				border-radius: 1px;
+				background: var(--line);
+				transition: background 0.2s;
+			}
+
+			summary:hover .time,
+			details[open] .time {
+				background: currentColor;
+			}
+
+			.messages {
+				display: grid;
+				grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+				gap: 8px 24px;
+				padding: 4px 0 20px;
+				color: var(--quiet);
+			}
+
+			pre {
+				margin: 0;
+				font: 13px/1.6 ui-monospace, monospace;
+				overflow-wrap: anywhere;
+				white-space: pre-wrap;
+			}
+		</style>
+	</head>
+	<body>
+		<main>
+			<div class="send">
+				<button type="button" data-transport="fetch">fetch</button>
+				<button type="button" data-transport="XHR">XHR</button>
+			</div>
+			<div class="wire">
+				<input
+					type="range"
+					min="0"
+					max="3000"
+					step="50"
+					value="1200"
+					aria-label="Latency in milliseconds"
+				/>
+				<output></output>
+			</div>
+			<label class="tap">
+				<input type="checkbox" aria-label="Intercept" checked />
+			</label>
+			<ol aria-live="polite" aria-label="Intercepted traffic"></ol>
+		</main>
+		<script type="module" src="/demo.js"></script>
+	</body>
+</html>
