@@ -94,6 +94,8 @@ interceptor.start();
 
 条件判定、レスポンス正規化、利用側コールバックのいずれかが失敗しても、ライブラリは `console.error` へ報告し、元の通信結果を維持します。`onError` に渡されるのは基盤の fetch/XHR 自体が失敗した場合だけです。status 0 で完了した XHR は、status 0 を持てる唯一の標準 `Response` である `Response.error()` として表現されるため、本文とヘッダーは利用できません。
 
+条件に一致した fetch で `onIntercept` に渡されるレスポンスは、ページ側とダウンロードを共有します。本文が不要な場合は `response.body?.cancel()` で破棄してください。破棄しないとブラウザが本文をメモリに溜め続け、ページ側が自分のレスポンスをキャンセルしてもダウンロードは止まりません。
+
 ## API リファレンス
 
 ### `createFetchInterceptor(options: FetchInterceptorOptions): FetchInterceptor`
@@ -106,14 +108,14 @@ interceptor.start();
 | --- | --- | --- |
 | `matcher` | `((request: Request) => boolean)?` | リクエストを傍受するかを判定する述語です。省略時はすべての通信を傍受します。例外は報告され、条件不一致として扱われます。 |
 | `onIntercept` | `(request: Request, response: Response) => void \| Promise<void>` | 条件に一致した通信完了時に呼ばれるコールバックです。`response` は fetch では独立した clone、XHR では等価な標準 `Response` です。コールバックの失敗は元の通信結果を変更しません。 |
-| `onError` | `(request: Request, error: FetchInterceptorError) => void \| Promise<void>` | レスポンス生成前に基盤の通信が失敗した場合だけ呼ばれます。fetch は `error` または `abort`、XHR は加えて `timeout` を報告できます。 |
+| `onError` | `(request: Request, error: FetchInterceptorError) => void \| Promise<void>` | レスポンス生成前に基盤の通信が失敗した場合だけ呼ばれます。fetch は `error` または `abort`（`AbortSignal` によるタイムアウトや独自の理由での中断も `abort`）、XHR は加えて `timeout` を報告できます。 |
 
 ### `FetchInterceptor`
 
 | メソッド | 説明 |
 | --- | --- |
 | `start()` | `fetch` と `XMLHttpRequest` を上書きして傍受を開始します。導入に失敗した場合は完了済みの変更を戻し、停止状態を維持します。 |
-| `stop()` | 元のブラウザ API をすべて復元します。一部の復元に失敗した場合は例外を投げ、アダプターを重ねずに再度 `stop()` で失敗分を再試行できる状態を維持します。 |
+| `stop()` | 元のブラウザ API をすべて復元します。開始後に他のコードが上から重ねたラッパーは残し、その下での傍受だけを終了します。一部の復元に失敗した場合は例外を投げ、アダプターを重ねずに再度 `stop()` で失敗分を再試行できる状態を維持します。 |
 
 ## ユースケース
 
