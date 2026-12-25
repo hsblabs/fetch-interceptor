@@ -94,6 +94,8 @@ interceptor.start();
 
 匹配、响应规范化或调用方回调失败时，库会通过 `console.error` 报告并保留原始网络结果。只有底层 fetch/XHR 本身失败时才会调用 `onError`。以 status 0 完成的 XHR 会表示为 `Response.error()`，因为它是唯一能持有 status 0 的标准 `Response`；因此响应体和响应头不可用。
 
+对于匹配的 fetch，传给 `onIntercept` 的响应与页面共享同一次下载。如果不需要响应体，请调用 `response.body?.cancel()` 将其取消；否则浏览器会一直缓冲响应体，而且即使页面取消了自己的响应，下载也不会停止。
+
 ## API 参考
 
 ### `createFetchInterceptor(options: FetchInterceptorOptions): FetchInterceptor`
@@ -106,14 +108,14 @@ interceptor.start();
 | --- | --- | --- |
 | `matcher` | `((request: Request) => boolean)?` | 用于判断请求是否应被拦截的谓词。省略时将拦截所有流量。异常会被报告并视为不匹配。 |
 | `onIntercept` | `(request: Request, response: Response) => void \| Promise<void>` | 当匹配请求完成时调用的回调。`response` 在 fetch 场景中是独立克隆，在 XHR 场景中是等价的标准 `Response`。回调失败不会改变原始网络结果。 |
-| `onError` | `(request: Request, error: FetchInterceptorError) => void \| Promise<void>` | 仅在底层传输于生成响应前失败时调用。fetch 可报告 `error` 或 `abort`，XHR 还可报告 `timeout`。 |
+| `onError` | `(request: Request, error: FetchInterceptorError) => void \| Promise<void>` | 仅在底层传输于生成响应前失败时调用。fetch 可报告 `error` 或 `abort`（由 `AbortSignal` 触发的超时和自定义原因的中止也归为 `abort`），XHR 还可报告 `timeout`。 |
 
 ### `FetchInterceptor`
 
 | 方法 | 说明 |
 | --- | --- |
 | `start()` | 覆盖 `fetch` 和 `XMLHttpRequest` 以开始拦截。安装失败时会回滚已完成的修改并保持停止状态。 |
-| `stop()` | 尝试恢复所有原始浏览器 API。若部分恢复失败，它会抛出异常并保留可重试状态，可再次调用 `stop()`，且不会叠加新的适配器。 |
+| `stop()` | 尝试恢复所有原始浏览器 API。如果启动后有其他代码在其上叠加了包装函数，则保留该包装函数，仅结束其下层的拦截。若部分恢复失败，它会抛出异常并保留可重试状态，可再次调用 `stop()`，且不会叠加新的适配器。 |
 
 ## 使用场景
 
