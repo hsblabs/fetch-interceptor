@@ -1,5 +1,4 @@
-import type { ResolvedInterceptorOptions } from "./internal-types";
-import { registerInterceptor, unregisterInterceptor } from "./runtime";
+import { addObserver, removeObserver } from "./runtime";
 import type { FetchInterceptor, FetchInterceptorOptions } from "./types";
 
 export type {
@@ -9,8 +8,6 @@ export type {
 	FetchInterceptorOptions,
 } from "./types";
 
-const matchAllRequests = () => true;
-
 /**
  * Creates an inactive interceptor. Omitting `matcher` observes every request;
  * call `start()` to register it and `stop()` to restore it.
@@ -18,26 +15,22 @@ const matchAllRequests = () => true;
 export function createFetchInterceptor(
 	options: FetchInterceptorOptions,
 ): FetchInterceptor {
+	// The copy is unique, so it also identifies this registration.
+	const observer = { ...options };
 	let isRunning = false;
-	const interceptorId = Symbol("fetch-interceptor");
-	const resolvedOptions: ResolvedInterceptorOptions = {
-		...options,
-		matcher: options.matcher ?? matchAllRequests,
+
+	return {
+		start() {
+			if (isRunning) return;
+
+			addObserver(observer);
+			isRunning = true;
+		},
+		stop() {
+			if (!isRunning) return;
+
+			removeObserver(observer);
+			isRunning = false;
+		},
 	};
-
-	const start = () => {
-		if (isRunning) return;
-
-		registerInterceptor(interceptorId, resolvedOptions);
-		isRunning = true;
-	};
-
-	const stop = () => {
-		if (!isRunning) return;
-
-		unregisterInterceptor(interceptorId);
-		isRunning = false;
-	};
-
-	return { start, stop };
 }

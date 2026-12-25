@@ -2,19 +2,12 @@ import { defineConfig } from "tsdown";
 
 export default defineConfig({
 	entry: ["src/index.ts"],
-	outDir: "dist",
 	target: "es2022",
 	format: "esm",
-	outExtensions() {
-		return {
-			js: ".js",
-			dts: ".d.ts",
-		};
-	},
-	clean: true,
-	dts: true,
-	treeshake: true,
+	outExtensions: () => ({ js: ".js", dts: ".d.ts" }),
+	// Declaration maps would point at sources that are not published.
+	dts: { sourcemap: false },
 	sourcemap: true,
-	minify: false,
+	minify: true,
 	exports: true,
 });

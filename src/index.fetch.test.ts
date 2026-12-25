@@ -390,4 +390,186 @@ describe("createFetchInterceptor fetch behavior", () => {
 
 		interceptor.stop();
 	});
+
+	it.each([
+		[
+			"a stream body",
+			() => ({
+				body: new Blob(["payload"]).stream(),
+				duplex: "half",
+				method: "POST",
+			}),
+		],
+		[
+			"a Request used as init",
+			() =>
+				new Request("https://example.com/init", {
+					body: "payload",
+					headers: { "x-init": "1" },
+					method: "POST",
+				}),
+		],
+	])("delivers %s to both the network and the observer", async (_label, createInit) => {
+		const onIntercept = vi.fn();
+		let sentBody: string | undefined;
+
+		globalThis.fetch = async (input, init) => {
+			sentBody = await new Request(input, init).text();
+			return new Response("ok");
+		};
+
+		const interceptor = createFetchInterceptor({ onIntercept });
+		interceptor.start();
+
+		try {
+			await fetch("https://example.com/upload", createInit() as RequestInit);
+		} finally {
+			interceptor.stop();
+		}
+
+		expect(sentBody).toBe("payload");
+		expect(await onIntercept.mock.calls[0]?.[0].text()).toBe("payload");
+	});
+
+	it("still rejects an already used stream body", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const body = new Blob(["payload"]).stream();
+		const reader = body.getReader();
+		await reader.read();
+		reader.releaseLock();
+		const originalFetch = vi.fn(
+			async (...args: Parameters<typeof fetch>) =>
+				new Response(await new Request(...args).text()),
+		);
+
+		globalThis.fetch = originalFetch;
+
+		const interceptor = createFetchInterceptor({ onIntercept: vi.fn() });
+		interceptor.start();
+
+		try {
+			await expect(
+				fetch("https://example.com/used", {
+					body,
+					duplex: "half",
+					method: "POST",
+				} as RequestInit),
+			).rejects.toThrow(TypeError);
+		} finally {
+			interceptor.stop();
+		}
+	});
+
+	it("does not use up headers given as an iterator", async () => {
+		const onIntercept = vi.fn();
+		let sentHeader: string | null | undefined;
+
+		globalThis.fetch = async (input, init) => {
+			sentHeader = new Request(input, init).headers.get("x-token");
+			return new Response("ok");
+		};
+
+		const interceptor = createFetchInterceptor({ onIntercept });
+		interceptor.start();
+
+		try {
+			await fetch("https://example.com/headers", {
+				headers: new Map([["x-token", "secret"]]).entries(),
+			});
+		} finally {
+			interceptor.stop();
+		}
+
+		expect(sentHeader).toBe("secret");
+		expect(onIntercept.mock.calls[0]?.[0].headers.get("x-token")).toBe(
+			"secret",
+		);
+	});
+
+	it("observes a used Request that is sent again with a new body", async () => {
+		const onIntercept = vi.fn();
+		const request = new Request("https://example.com/reused", {
+			body: "old",
+			method: "POST",
+		});
+		await request.text();
+
+		globalThis.fetch = async () => new Response("ok");
+
+		const interceptor = createFetchInterceptor({ onIntercept });
+		interceptor.start();
+
+		try {
+			await fetch(request, { body: "new" });
+		} finally {
+			interceptor.stop();
+		}
+
+		expect(await onIntercept.mock.calls[0]?.[0].text()).toBe("new");
+	});
+
+	it.each([
+		"custom reason",
+		new DOMException("too slow", "TimeoutError"),
+	])("classifies an abort with reason %s", async (reason) => {
+		const onError = vi.fn();
+		const controller = new AbortController();
+
+		globalThis.fetch = (_input, init) =>
+			new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () =>
+					reject(init.signal?.reason),
+				);
+			});
+
+		const interceptor = createFetchInterceptor({
+			onIntercept: vi.fn(),
+			onError,
+		});
+		interceptor.start();
+
+		try {
+			const result = fetch("https://example.com/abort", {
+				signal: controller.signal,
+			});
+			controller.abort(reason);
+			await expect(result).rejects.toBe(reason);
+		} finally {
+			interceptor.stop();
+		}
+
+		expect(onError.mock.calls[0]?.[1]).toMatchObject({
+			cause: reason,
+			reason: "abort",
+		});
+	});
+
+	it("gives concurrent observers independent bodies", async () => {
+		const seen: Promise<[string, string]>[] = [];
+		const observers = Array.from({ length: 3 }, () =>
+			createFetchInterceptor({
+				onIntercept: (request, response) => {
+					seen.push(Promise.all([request.text(), response.text()]));
+				},
+			}),
+		);
+
+		globalThis.fetch = async () => new Response("response");
+
+		for (const observer of observers) observer.start();
+
+		try {
+			const response = await fetch("https://example.com/shared", {
+				body: "request",
+				method: "POST",
+			});
+			expect(await response.text()).toBe("response");
+		} finally {
+			for (const observer of observers) observer.stop();
+		}
+
+		expect(await Promise.all(seen)).toEqual(
+			observers.map(() => ["request", "response"]),
+		);
+	});
 });

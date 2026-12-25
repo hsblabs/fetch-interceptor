@@ -33,16 +33,18 @@ This project uses `pnpm`.
 
 ```sh
 pnpm install
-pnpm test
-pnpm test:e2e:node
-pnpm test:e2e:browser
+pnpm verify
 ```
+
+`pnpm verify` runs every test that CI runs. [AGENTS.md](./AGENTS.md) describes how to run parts of it and which behavior is intentional.
 
 Before running browser E2E tests for the first time, install Playwright Chromium:
 
 ```sh
 pnpm test:e2e:install
 ```
+
+To use a Chromium that is already installed, set `CHROMIUM_PATH` instead.
 
 ## Pull Request Guidelines
 

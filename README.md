@@ -41,7 +41,10 @@ bun add @hsblabs/fetch-interceptor
 pnpm test
 pnpm test:e2e:node
 pnpm test:e2e:browser
+pnpm demo
 ```
+
+`pnpm demo` serves an interactive page at `http://127.0.0.1:4173/demo`.
 
 Before running browser E2E tests for the first time, install Playwright Chromium with `pnpm test:e2e:install`.
 
@@ -91,6 +94,8 @@ interceptor.start();
 
 If matching, response normalization, or a consumer callback fails, the library reports the failure with `console.error` and preserves the original network result. Only an underlying fetch/XHR failure is passed to `onError`. An XHR load with status 0 is represented by `Response.error()`, the only standard `Response` value with status 0; its body and headers are therefore unavailable.
 
+The response passed to `onIntercept` for a matched fetch shares its download with the page. If you do not need the body, cancel it with `response.body?.cancel()`; otherwise the browser buffers it, and a page that cancels its own copy cannot stop the download.
+
 ## API Reference
 
 ### `createFetchInterceptor(options: FetchInterceptorOptions): FetchInterceptor`
@@ -103,14 +108,14 @@ Creates an interceptor instance used to start and stop traffic interception.
 | --- | --- | --- |
 | `matcher` | `((request: Request) => boolean)?` | Predicate that decides whether a request should be intercepted. When omitted, all traffic is intercepted. Exceptions are reported and treated as a non-match. |
 | `onIntercept` | `(request: Request, response: Response) => void \| Promise<void>` | Callback invoked when a matching request completes successfully. `response` is an independent clone for fetch, or an equivalent standard `Response` for XHR. Exceptions and rejected promises are reported without changing the original request outcome. |
-| `onError` | `(request: Request, error: FetchInterceptorError) => void \| Promise<void>` | Callback invoked only when the underlying transport fails before producing a response. Fetch can report `error` or `abort`; XHR can also report `timeout`. `cause` contains the raw fetch rejection or XHR terminal event. |
+| `onError` | `(request: Request, error: FetchInterceptorError) => void \| Promise<void>` | Callback invoked only when the underlying transport fails before producing a response. Fetch can report `error` or `abort`, where `abort` includes timeouts and custom reasons of its `AbortSignal`; XHR can also report `timeout`. `cause` contains the raw fetch rejection or XHR terminal event. |
 
 ### `FetchInterceptor`
 
 | Method | Description |
 | --- | --- |
 | `start()` | Overrides `fetch` and `XMLHttpRequest` to begin interception. Calling it more than once is safe. If installation fails, completed patches are rolled back and the interceptor remains stopped. |
-| `stop()` | Attempts to restore every original browser API. If any restoration fails, it throws and keeps the failed work retriable through another `stop()` call without stacking adapters. |
+| `stop()` | Attempts to restore every original browser API. A wrapper that other code installed on top in the meantime is left in place, and interception below it ends. If any restoration fails, it throws and keeps the failed work retriable through another `stop()` call without stacking adapters. |
 
 ## Use Cases
 

@@ -174,23 +174,16 @@ describe("real network behavior in Node", () => {
 	});
 
 	it("keeps remaining fetch interceptors active and snapshots in-flight requests", async () => {
-		const interceptedByA: InterceptSnapshot[] = [];
-		const interceptedByB: InterceptSnapshot[] = [];
-		const pending: Array<Promise<void>> = [];
+		const pendingA: Array<Promise<InterceptSnapshot>> = [];
+		const pendingB: Array<Promise<InterceptSnapshot>> = [];
 		const interceptorA = createFetchInterceptor({
 			onIntercept: (request, response) => {
-				const task = serializeIntercept(request, response).then((event) => {
-					interceptedByA.push(event);
-				});
-				pending.push(task);
+				pendingA.push(serializeIntercept(request, response));
 			},
 		});
 		const interceptorB = createFetchInterceptor({
 			onIntercept: (request, response) => {
-				const task = serializeIntercept(request, response).then((event) => {
-					interceptedByB.push(event);
-				});
-				pending.push(task);
+				pendingB.push(serializeIntercept(request, response));
 			},
 		});
 
@@ -232,7 +225,8 @@ describe("real network behavior in Node", () => {
 			interceptorB.stop();
 		}
 
-		await Promise.all(pending);
+		const interceptedByA = await Promise.all(pendingA);
+		const interceptedByB = await Promise.all(pendingB);
 
 		expect(interceptedByA).toHaveLength(1);
 		expect(interceptedByA[0]?.request.body).toEqual({ source: "node-both" });
@@ -296,5 +290,75 @@ describe("real network behavior in Node", () => {
 		expect(interceptedErrors[0]?.error.transport).toBe("fetch");
 		expect(interceptedErrors[0]?.error.reason).toBe("error");
 		expect(interceptedErrors[0]?.error.cause).toBeTruthy();
+	});
+
+	it("pairs every request with its own response under concurrent load", async () => {
+		const total = 2_000;
+		const pending: Array<Promise<string | null>> = [];
+		let failures = 0;
+		const interceptor = createFetchInterceptor({
+			onIntercept: (request, response) => {
+				pending.push(
+					Promise.all([request.json(), response.json()]).then(
+						([sent, received]) =>
+							sent.id === received.body.id ? sent.id : null,
+					),
+				);
+			},
+			onError: () => {
+				failures++;
+			},
+		});
+
+		interceptor.start();
+
+		try {
+			const results = await Promise.allSettled(
+				Array.from({ length: total }, async (_, id) => {
+					const isFailure = id % 10 === 0;
+					const response = await fetch(
+						`${fixtureServer.origin}/api/${isFailure ? "disconnect" : "load"}`,
+						{ body: JSON.stringify({ id }), method: "POST" },
+					);
+					expect((await response.json()).body).toEqual({ id });
+				}),
+			);
+
+			expect(
+				results.filter(({ status }) => status === "rejected"),
+			).toHaveLength(total / 10);
+		} finally {
+			interceptor.stop();
+		}
+
+		const ids = await Promise.all(pending);
+		expect(failures).toBe(total / 10);
+		expect(new Set(ids).size).toBe(total - total / 10);
+		expect(ids).not.toContain(null);
+	}, 30_000);
+
+	it("uploads a real stream body unchanged while observing it", async () => {
+		const payload = JSON.stringify({ data: "x".repeat(1_000_000) });
+		let observed: Promise<string> | undefined;
+		const interceptor = createFetchInterceptor({
+			onIntercept: (request) => {
+				observed = request.text();
+			},
+		});
+
+		interceptor.start();
+
+		try {
+			const response = await fetch(`${fixtureServer.origin}/api/upload`, {
+				body: new Blob([payload]).stream(),
+				duplex: "half",
+				method: "POST",
+			} as RequestInit);
+			expect((await response.json()).body).toEqual(JSON.parse(payload));
+		} finally {
+			interceptor.stop();
+		}
+
+		expect(await observed).toBe(payload);
 	});
 });

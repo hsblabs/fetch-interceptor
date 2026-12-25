@@ -17,9 +17,17 @@ const e2eDirectory = dirname(
 );
 const repositoryRoot = resolve(e2eDirectory, "..");
 const browserFixturesDirectory = resolve(e2eDirectory, "fixtures/browser");
-const browserIndexPath = resolve(browserFixturesDirectory, "index.html");
-const browserAppPath = resolve(browserFixturesDirectory, "app.js");
-const libraryBundlePath = resolve(repositoryRoot, "dist/index.js");
+const html = "text/html; charset=utf-8";
+const javascript = "text/javascript; charset=utf-8";
+const staticFiles: Readonly<
+	Record<string, readonly [filePath: string, contentType: string]>
+> = {
+	"/": [resolve(browserFixturesDirectory, "index.html"), html],
+	"/app.js": [resolve(browserFixturesDirectory, "app.js"), javascript],
+	"/demo": [resolve(browserFixturesDirectory, "demo.html"), html],
+	"/demo.js": [resolve(browserFixturesDirectory, "demo.js"), javascript],
+	"/library.js": [resolve(repositoryRoot, "dist/index.js"), javascript],
+};
 
 async function readRequestBody(request: IncomingMessage): Promise<string> {
 	let body = "";
@@ -105,30 +113,10 @@ async function handleRequest(
 ) {
 	const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
 
-	if (requestUrl.pathname === "/" || requestUrl.pathname === "/index.html") {
-		await writeFileResponse(
-			response,
-			browserIndexPath,
-			"text/html; charset=utf-8",
-		);
-		return;
-	}
+	const staticFile = staticFiles[requestUrl.pathname];
 
-	if (requestUrl.pathname === "/app.js") {
-		await writeFileResponse(
-			response,
-			browserAppPath,
-			"text/javascript; charset=utf-8",
-		);
-		return;
-	}
-
-	if (requestUrl.pathname === "/library.js") {
-		await writeFileResponse(
-			response,
-			libraryBundlePath,
-			"text/javascript; charset=utf-8",
-		);
+	if (staticFile) {
+		await writeFileResponse(response, ...staticFile);
 		return;
 	}
 

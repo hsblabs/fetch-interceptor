@@ -37,6 +37,29 @@ describe("createXhrRequest", () => {
 	});
 });
 
+describe("createXhrRequest fidelity", () => {
+	it("keeps the method as sent and reports credentials", () => {
+		const request = createXhrRequest(
+			{ headers: [], method: "patch", url: "https://example.com/" },
+			null,
+			true,
+		);
+
+		expect(request.method).toBe("patch");
+		expect(request.credentials).toBe("include");
+	});
+
+	it("omits the body for lowercase get requests", async () => {
+		const request = createXhrRequest(
+			{ headers: [], method: "get", url: "https://example.com/" },
+			"ignored",
+		);
+
+		expect(request.method).toBe("GET");
+		expect(await request.text()).toBe("");
+	});
+});
+
 describe("parseXhrResponseHeaders", () => {
 	it("parses raw header strings and preserves colons in values", () => {
 		const headers = parseXhrResponseHeaders(
@@ -83,6 +106,23 @@ describe("createXhrResponse", () => {
 		});
 
 		expect(await response.json()).toEqual({ nested: { ok: true } });
+	});
+
+	it.each([
+		"text",
+		false,
+		0,
+	])("keeps the JSON primitive %s readable as JSON", async (value) => {
+		const response = createXhrResponse({
+			getAllResponseHeaders: () => "",
+			response: value,
+			responseType: "json",
+			responseText: "",
+			status: 200,
+			statusText: "OK",
+		});
+
+		expect(await response.json()).toBe(value);
 	});
 
 	it("treats unreadable responseText as an empty body", async () => {

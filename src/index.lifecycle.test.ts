@@ -323,4 +323,91 @@ describe("createFetchInterceptor lifecycle", () => {
 
 		interceptorB.stop();
 	});
+
+	it("keeps a wrapper that other code installed on top", async () => {
+		const originalFetch = vi.fn(async () => new Response("ok"));
+		const onIntercept = vi.fn();
+		globalThis.fetch = originalFetch as unknown as typeof fetch;
+
+		const interceptor = createFetchInterceptor({ onIntercept });
+		interceptor.start();
+
+		const installedFetch = globalThis.fetch;
+		const thirdPartyFetch = vi.fn<typeof fetch>((...args) =>
+			installedFetch(...args),
+		);
+		globalThis.fetch = thirdPartyFetch;
+
+		interceptor.stop();
+		expect(globalThis.fetch).toBe(thirdPartyFetch);
+
+		await fetch("https://example.com/stopped");
+		expect(onIntercept).not.toHaveBeenCalled();
+
+		interceptor.start();
+		await fetch("https://example.com/restarted");
+		interceptor.stop();
+
+		expect(onIntercept).toHaveBeenCalledOnce();
+		expect(thirdPartyFetch).toHaveBeenCalledTimes(2);
+		expect(originalFetch).toHaveBeenCalledTimes(2);
+		expect(globalThis.fetch).toBe(thirdPartyFetch);
+	});
+
+	it("reinstalls restored patches when another interceptor starts after a failed stop", () => {
+		useMockXmlHttpRequest();
+		const originalFetch = globalThis.fetch;
+		const onIntercept = vi.fn();
+		const failing = createFetchInterceptor({ onIntercept: vi.fn() });
+		const next = createFetchInterceptor({ onIntercept });
+
+		failing.start();
+		const installedFetch = globalThis.fetch;
+		Object.defineProperty(globalThis, "fetch", {
+			configurable: true,
+			value: installedFetch,
+			writable: false,
+		});
+
+		try {
+			expect(() => failing.stop()).toThrow();
+			next.start();
+
+			const xhr = new XMLHttpRequest();
+			xhr.open("GET", "https://example.com/after-failed-stop");
+			xhr.send();
+
+			expect(onIntercept).toHaveBeenCalledOnce();
+		} finally {
+			Object.defineProperty(globalThis, "fetch", {
+				configurable: true,
+				value: installedFetch,
+				writable: true,
+			});
+			failing.stop();
+			next.stop();
+		}
+
+		expect(globalThis.fetch).toBe(originalFetch);
+	});
+
+	it("restores the globals after rapid and overlapping lifecycle changes", () => {
+		useMockXmlHttpRequest();
+		const originalFetch = globalThis.fetch;
+		const originalSend = XMLHttpRequest.prototype.send;
+		const interceptors = Array.from({ length: 20 }, () =>
+			createFetchInterceptor({ onIntercept: vi.fn() }),
+		);
+
+		for (let round = 0; round < 500; round++) {
+			for (const interceptor of interceptors) interceptor.start();
+			// Stop in a different order from the one they started in.
+			for (let i = 0; i < interceptors.length; i++) {
+				interceptors[(i * 7 + round) % interceptors.length]?.stop();
+			}
+		}
+
+		expect(globalThis.fetch).toBe(originalFetch);
+		expect(XMLHttpRequest.prototype.send).toBe(originalSend);
+	});
 });

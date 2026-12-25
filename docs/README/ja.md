@@ -41,7 +41,10 @@ bun add @hsblabs/fetch-interceptor
 pnpm test
 pnpm test:e2e:node
 pnpm test:e2e:browser
+pnpm demo
 ```
+
+`pnpm demo` で `http://127.0.0.1:4173/demo` に操作可能なデモページを起動します。
 
 ブラウザ E2E テストを初回実行する前に、`pnpm test:e2e:install` で Playwright Chromium をインストールしてください。
 
